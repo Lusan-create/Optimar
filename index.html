@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optimar 100 3D – calibração de relógio comparador (simulação)</title>
+<style>
+  :root { --bg:#0f1720; --panel:rgba(16,24,34,.88); --line:#2a3a4c; --txt:#e6edf3; --mut:#93a4b6; --acc:#3aa0ff; --ok:#2ecc71; --bad:#ff5a5a; --dn:#ff9f43; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--txt); font:14px/1.4 "Segoe UI",system-ui,sans-serif; overflow:hidden; }
+  #view { position:fixed; inset:0; }
+  .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; backdrop-filter:blur(6px); }
+  #ctl { top:12px; left:12px; width:330px; }
+  #ctl h1 { font-size:16px; margin:0 0 2px; }
+  #ctl .sub { color:var(--mut); font-size:12px; margin-bottom:10px; }
+  .row { display:flex; gap:6px; align-items:center; margin:6px 0; flex-wrap:wrap; }
+  button, select { background:#1d2b3a; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  button.pri { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  label { color:var(--mut); font-size:12px; }
+  #status { margin-top:8px; padding:8px; background:#0b1118; border-radius:6px; min-height:38px; font-size:13px; }
+  .kv { display:grid; grid-template-columns:1fr auto; gap:2px 10px; margin-top:8px; font-variant-numeric:tabular-nums; }
+  .kv b { text-align:right; font-family:Consolas,monospace; font-size:15px; }
+  .prog { height:6px; background:#0b1118; border-radius:3px; margin-top:8px; overflow:hidden; }
+  .prog i { display:block; height:100%; width:0; background:var(--acc); transition:width .2s; }
+  #chartBox { right:12px; bottom:12px; width:460px; }
+  #chartBox h2, #cert h2 { font-size:14px; margin:0 0 6px; }
+  .leg { font-size:12px; color:var(--mut); }
+  .leg span { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px; vertical-align:-1px; }
+  #cert { display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); align-items:center; justify-content:center; z-index:5; }
+  #certDoc { background:#fff; color:#111; width:min(820px,94vw); max-height:92vh; overflow:auto; border-radius:8px; padding:26px 30px; }
+  #certDoc h2 { font-size:20px; margin:0; }
+  #certDoc .hd { display:flex; justify-content:space-between; border-bottom:2px solid #111; padding-bottom:8px; margin-bottom:12px; }
+  #certDoc table { width:100%; border-collapse:collapse; font-size:13px; margin:8px 0; font-variant-numeric:tabular-nums; }
+  #certDoc th, #certDoc td { border:1px solid #bbb; padding:4px 6px; text-align:right; }
+  #certDoc th:first-child, #certDoc td:first-child { text-align:left; }
+  #certDoc .verdict { font-size:22px; font-weight:700; padding:8px 12px; border-radius:6px; display:inline-block; margin:8px 0; }
+  .ap { background:#dff5e7; color:#137a3a; } .rp { background:#fde2e2; color:#b01c1c; }
+  #certDoc .note { font-size:11px; color:#555; }
+  #certDoc img { width:100%; border:1px solid #ccc; border-radius:4px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  #certBtns { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
+  #certBtns button { background:#eef2f6; color:#111; border-color:#bbb; }
+  .safe { color:var(--ok); font-size:11px; margin-top:8px; }
+  @media print { body * { visibility:hidden; } #certDoc, #certDoc * { visibility:visible; } #certDoc { position:absolute; left:0; top:0; width:100%; max-height:none; } #certBtns { display:none; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="view"></div>
+
+<div id="ctl" class="panel">
+  <h1>Optimar 100 · demonstração 3D</h1>
+  <div class="sub">Calibração de relógio comparador 0–10 mm × 0,01 mm (DIN 878)</div>
+  <div class="row">
+    <button id="bStart" class="pri">▶ Iniciar calibração</button>
+    <button id="bPause" disabled>⏸ Pausar</button>
+    <button id="bReset">↺</button>
+  </div>
+  <div class="row">
+    <label>Relógio em teste</label>
+    <select id="sDut">
+      <option value="good">Bom (dentro da norma)</option>
+      <option value="bad">Desgastado (fora da norma)</option>
+    </select>
+  </div>
+  <div class="row">
+    <label>Velocidade</label>
+    <input id="rSpeed" type="range" min="1" max="20" value="3" style="flex:1">
+    <b id="tSpeed" style="width:34px;text-align:right">3×</b>
+  </div>
+  <div class="row">
+    <label>Câmera</label>
+    <button data-cam="all">Geral</button><button data-cam="dial">Relógio</button><button data-cam="tip">Contato</button>
+  </div>
+  <div id="status">Pronto. Clique em “Iniciar calibração”.</div>
+  <div class="kv">
+    <span>Posição da pinola</span><b id="vPos">—</b>
+    <span>Indo para o ponto</span><b id="vNom">—</b>
+    <span>Último ponto lido</span><b id="vLast">—</b>
+    <span>Leitura do relógio</span><b id="vRead">—</b>
+    <span>Desvio</span><b id="vDev">—</b>
+  </div>
+  <div class="prog"><i id="pBar"></i></div>
+  <div class="safe">Simulação apenas: nenhuma comunicação com o Optimar real.</div>
+</div>
+
+<div id="chartBox" class="panel">
+  <h2>Curva de desvio</h2>
+  <canvas id="chart" width="920" height="460" style="width:100%;height:auto;display:block"></canvas>
+  <div class="leg"><span style="background:#3aa0ff"></span>Subida (A)<span style="background:#ff9f43"></span>Descida (B)<span style="background:#c678dd"></span>Repetição</div>
+</div>
+
+<div id="cert"><div id="certDoc"></div></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ---------------------------------------------------------------- Norma e relógio simulado
+// Limites DIN 878, relógio 10 mm / 0,01 mm (linha 4 da tabela do DIN.dll do Precimar), em µm.
+const LIM = { fe: 15, fges: 17, fu: 3, fw: 3 };
+const RANGE = 10, STEP = 0.25, PRELOAD = 0.5, FW_POINT = 5, FW_N = 5;
+const DUTS = {
+  good: { a1: 2.0, a2: 2.5, k: 0.35, h: 1.2, n: 0.35 },
+  bad:  { a1: 4.5, a2: 6.5, k: 0.90, h: 3.6, n: 0.60 },
+};
+let dut, phase1, phase2;
+function newDut() {
+  dut = DUTS[document.getElementById('sDut').value];
+  phase1 = Math.random() * Math.PI * 2; phase2 = Math.random() * Math.PI * 2;
+}
+function gauss() { return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()); }
+// Erro do relógio (µm) na posição p do fuso: engrenagem (1 volta), excentricidade lenta, inclinação, histerese na descida.
+function dutError(p, dir) {
+  let e = dut.a1 * Math.sin(2 * Math.PI * p + phase1) + dut.a2 * Math.sin(2 * Math.PI * p / 12 + phase2) + dut.k * p;
+  if (dir < 0) e -= dut.h;
+  return e;
+}
+
+// ---------------------------------------------------------------- Cena
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+view.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a2633);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 1, 5000);
+camera.position.set(330, 300, 460);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 140, 0);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.minDistance = 60; controls.maxDistance = 1400;
+
+scene.add(new THREE.HemisphereLight(0xdfefff, 0x2a2018, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(250, 500, 300);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 10, far: 1500 });
+scene.add(sun);
+
+const M = {
+  table: new THREE.MeshStandardMaterial({ color: 0x5a4a3a, roughness: 0.8 }),
+  body:  new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.45, metalness: 0.1 }),
+  dark:  new THREE.MeshStandardMaterial({ color: 0x2b333c, roughness: 0.6, metalness: 0.2 }),
+  blue:  new THREE.MeshStandardMaterial({ color: 0x1f5fa8, roughness: 0.5, metalness: 0.1 }),
+  chrome:new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 1 }),
+  steel: new THREE.MeshStandardMaterial({ color: 0xb8bec6, roughness: 0.3, metalness: 0.9 }),
+  black: new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.5 }),
+  ruby:  new THREE.MeshStandardMaterial({ color: 0xc0182c, roughness: 0.15, metalness: 0.2 }),
+};
+function mesh(geo, mat, x = 0, y = 0, z = 0, parent = scene) {
+  const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true; parent.add(m); return m;
+}
+const box = (w, h, d, mat, x, y, z, p) => mesh(new THREE.BoxGeometry(w, h, d), mat, x, y, z, p);
+const cyl = (r, h, mat, x, y, z, p, seg = 48) => mesh(new THREE.CylinderGeometry(r, r, h, seg), mat, x, y, z, p);
+function canvasTex(w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return { c, g: c.getContext('2d'), t };
+}
+
+// Mesa
+mesh(new THREE.BoxGeometry(1400, 20, 900), M.table, 0, -10, 0).receiveShadow = true;
+
+// Base do Optimar (y=0 é o tampo da mesa). Medidas aproximadas em mm.
+box(280, 40, 230, M.body, 0, 20, 0);
+box(286, 6, 236, M.dark, 0, 3, 0);
+// Painel frontal inclinado com visor
+const panel = new THREE.Group(); panel.position.set(0, 26, 122); panel.rotation.x = -0.45; scene.add(panel);
+box(200, 30, 22, M.body, 0, 0, 0, panel);
+const lcd = canvasTex(512, 96);
+const lcdMesh = mesh(new THREE.PlaneGeometry(120, 22), new THREE.MeshBasicMaterial({ map: lcd.t }), -24, 0, 11.1, panel);
+for (let i = 0; i < 3; i++) cyl(4, 4, i === 0 ? M.blue : M.dark, 56 + i * 13, 0, 12, panel).rotation.x = Math.PI / 2;
+// Etiqueta lateral
+const lab = canvasTex(512, 64);
+lab.g.fillStyle = '#1f5fa8'; lab.g.fillRect(0, 0, 512, 64);
+lab.g.fillStyle = '#fff'; lab.g.font = 'bold 34px Segoe UI, Arial'; lab.g.fillText('OPTIMAR 100', 18, 44);
+lab.g.font = '20px Segoe UI, Arial'; lab.g.fillText('simulação', 330, 42); lab.t.needsUpdate = true;
+mesh(new THREE.PlaneGeometry(150, 19), new THREE.MeshBasicMaterial({ map: lab.t }), -140.2, 20, 0).rotation.y = -Math.PI / 2;
+// Volante lateral (manual)
+const wheel = new THREE.Group(); wheel.position.set(146, 22, 30); wheel.rotation.z = Math.PI / 2; scene.add(wheel);
+mesh(new THREE.TorusGeometry(16, 2.4, 12, 40), M.dark, 0, 6, 0, wheel).rotation.x = Math.PI / 2;
+cyl(4, 12, M.steel, 0, 0, 0, wheel);
+cyl(2, 10, M.dark, 12, 9, 0, wheel);
+
+// Carcaça da pinola e pinola (fuso de medição)
+const SP = { x: 0, z: 20 };
+cyl(26, 50, M.body, SP.x, 65, SP.z);
+cyl(20, 8, M.steel, SP.x, 94, SP.z);
+const spindle = new THREE.Group(); spindle.position.set(SP.x, 0, SP.z); scene.add(spindle);
+cyl(7, 70, M.chrome, 0, 75, 0, spindle);        // topo em y = 110 (+ deslocamento)
+cyl(9, 3, M.steel, 0, 108.5, 0, spindle);       // face de contato plana (bigorna)
+const SPINDLE_TOP0 = 110;                        // topo da pinola com s = 0 antes da pré-carga
+// Coluna e braço porta-relógio
+box(46, 300, 46, M.body, 0, 190, -70);
+box(50, 8, 50, M.dark, 0, 344, -70);
+const arm = new THREE.Group(); scene.add(arm);
+box(30, 26, 52, M.dark, 0, 178, -70, arm);       // carro de fixação na coluna
+box(22, 14, 92, M.steel, 0, 178, -18, arm);      // braço
+const clamp = cyl(11, 16, M.dark, SP.x, 178, SP.z, arm);
+cyl(5, 22, M.steel, 22, 178, -70, arm).rotation.z = Math.PI / 2; // manípulo de aperto
+cyl(8, 8, M.black, 33, 178, -70, arm).rotation.z = Math.PI / 2;
+
+// Relógio comparador
+const dial = new THREE.Group(); dial.position.set(SP.x, 0, SP.z); scene.add(dial);
+const STEM_BOT = 158, BODY_Y = 222, BODY_R = 30;
+cyl(4, 40, M.chrome, 0, STEM_BOT + 20, 0, dial);                       // haste (8 mm) presa na braçadeira
+cyl(BODY_R, 22, M.chrome, 0, BODY_Y, 0, dial).rotation.x = Math.PI / 2;  // caixa
+mesh(new THREE.TorusGeometry(BODY_R, 2.6, 16, 64), M.chrome, 0, BODY_Y, 11, dial);
+cyl(3, 14, M.chrome, 0, BODY_Y + BODY_R + 6, 0, dial);                  // proteção superior do fuso
+cyl(5, 6, M.chrome, 0, BODY_Y + BODY_R + 14, 0, dial);
+cyl(7, 4, M.chrome, 0, BODY_Y, -13, dial).rotation.x = Math.PI / 2;      // tampa traseira
+const face = canvasTex(1024, 1024);
+mesh(new THREE.CircleGeometry(BODY_R - 1.5, 64), new THREE.MeshStandardMaterial({ map: face.t, roughness: 0.6 }), 0, BODY_Y, 11.2, dial);
+const glass = new THREE.Mesh(new THREE.CircleGeometry(BODY_R - 1, 64), new THREE.MeshPhysicalMaterial({ transparent: true, opacity: 0.12, roughness: 0, metalness: 0, clearcoat: 1 }));
+glass.position.set(0, BODY_Y, 12.2); dial.add(glass);
+// Fuso do relógio: sobe junto com a pinola depois do contato
+const plunger = new THREE.Group(); dial.add(plunger);
+cyl(2, 70, M.chrome, 0, 0, 0, plunger);          // centro em 0 → ponta em -35
+mesh(new THREE.SphereGeometry(2.4, 24, 16), M.ruby, 0, -35.5, 0, plunger);
+const TIP_REST = SPINDLE_TOP0 - PRELOAD;          // y da ponta com o fuso todo estendido (toca a pinola em s = -PRELOAD)
+
+// ---------------------------------------------------------------- Mostrador
+let zeroOffset = 0;   // giro da luneta (zerar)
+function drawFace(value) {
+  const g = face.g, W = 1024, c = W / 2;
+  g.clearRect(0, 0, W, W);
+  g.fillStyle = '#fbfbf7'; g.beginPath(); g.arc(c, c, c, 0, 7); g.fill();
+  g.strokeStyle = '#111'; g.fillStyle = '#111'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 0; i < 100; i++) {
+    const a = i / 100 * Math.PI * 2, L = i % 10 === 0 ? 70 : i % 5 === 0 ? 52 : 36;
+    g.lineWidth = i % 10 === 0 ? 6 : 3.4;
+    g.beginPath(); g.moveTo(c + Math.sin(a) * (c - 18), c - Math.cos(a) * (c - 18));
+    g.lineTo(c + Math.sin(a) * (c - 18 - L), c - Math.cos(a) * (c - 18 - L)); g.stroke();
+    if (i % 10 === 0) { g.font = 'bold 58px Arial'; g.fillText(String(i), c + Math.sin(a) * (c - 135), c - Math.cos(a) * (c - 135)); }
+  }
+  g.font = '34px Arial'; g.fillText('0,01 mm', c, c + 250);
+  g.font = '26px Arial'; g.fillStyle = '#555'; g.fillText('DIN 878 · 0–10 mm', c, c + 292);
+  // Contador de voltas
+  const cx = c, cy = c - 210, r = 90;
+  g.lineWidth = 3; g.strokeStyle = '#111'; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+  g.fillStyle = '#111'; g.font = 'bold 28px Arial';
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * Math.PI * 2;
+    g.beginPath(); g.moveTo(cx + Math.sin(a) * r, cy - Math.cos(a) * r); g.lineTo(cx + Math.sin(a) * (r - 18), cy - Math.cos(a) * (r - 18)); g.stroke();
+    g.fillText(String(i), cx + Math.sin(a) * (r - 40), cy - Math.cos(a) * (r - 40));
+  }
+  const v = value - zeroOffset;
+  const turns = Math.max(0, value) / RANGE * 10;          // ponteiro pequeno: voltas físicas do fuso
+  needle(cx, cy, turns / 10 * Math.PI * 2, r - 14, 6, '#111');
+  needle(c, c, v * Math.PI * 2, c - 40, 12, '#111', '#d22');
+  g.fillStyle = '#222'; g.beginPath(); g.arc(c, c, 26, 0, 7); g.fill();
+  face.t.needsUpdate = true;
+  function needle(x, y, a, len, w, col, tip) {
+    g.save(); g.translate(x, y); g.rotate(a);
+    g.fillStyle = col; g.beginPath(); g.moveTo(-w, 60); g.lineTo(-w * 0.35, -len); g.lineTo(w * 0.35, -len); g.lineTo(w, 60); g.fill();
+    if (tip) { g.fillStyle = tip; g.fillRect(-w * 0.35, -len, w * 0.7, 70); }
+    g.restore();
+  }
+}
+function drawLcd(txt) {
+  const g = lcd.g; g.fillStyle = '#9fc6a0'; g.fillRect(0, 0, 512, 96);
+  g.fillStyle = '#10261a'; g.font = 'bold 54px Consolas, monospace'; g.textAlign = 'right'; g.textBaseline = 'middle';
+  g.fillText(txt, 490, 50); lcd.t.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- Movimento simulado (tempo da simulação)
+const S = { pos: -4, target: -4, vel: 0, dir: 1, simT: 0, speed: 3, paused: true, run: 0, nominal: null, lastRead: null };
+let waiters = [];
+function until(fn) { const run = S.run; return new Promise((res, rej) => waiters.push({ fn, res, rej, run })); }
+const wait = s => { const end = S.simT + s; return until(() => S.simT >= end); };
+function moveTo(t, v) { S.dir = Math.sign(t - S.pos) || S.dir; S.target = t; S.vel = v; return until(() => S.pos === S.target); }
+function stepSim(dt) {
+  S.simT += dt;
+  const d = S.target - S.pos, mv = S.vel * dt;
+  S.pos = Math.abs(d) <= mv ? S.target : S.pos + Math.sign(d) * mv;
+  waiters = waiters.filter(w => { if (w.run !== S.run) return false; if (w.fn()) { w.res(); return false; } return true; });
+}
+// Leitura física do relógio (mm), com o erro do instrumento em teste
+const plungerTravel = () => Math.max(0, S.pos + PRELOAD);
+function dialValue() { const p = plungerTravel(); return p > 0 ? p + dutError(p, S.dir) / 1000 : 0; }
+
+// ---------------------------------------------------------------- Sequência de calibração
+const data = { up: [], down: [], rep: [] };
+const ui = id => document.getElementById(id);
+const setStatus = t => ui('status').innerHTML = t;
+const fmt = (v, d = 3) => v.toFixed(d).replace('.', ',');
+let totalPts = 1, donePts = 0;
+
+async function readPoint(nominal, list, label) {
+  S.nominal = nominal;
+  const prev = S.pos;
+  // Aproximação de um lado só: posicionamento rápido até 80 % do caminho, depois chegada lenta (como no optimar.exe)
+  const pre = nominal - (nominal - prev) / 5;
+  setStatus(`${label}: ponto <b>${fmt(nominal)} mm</b><br>Posicionamento rápido até 80 % (${fmt(pre)} mm)`);
+  await moveTo(pre, 6);
+  setStatus(`${label}: ponto <b>${fmt(nominal)} mm</b><br>Chegada lenta ao ponto`);
+  await moveTo(nominal, 0.6);
+  await wait(0.35);
+  setStatus(`${label}: ponto <b>${fmt(nominal)} mm</b><br>Lendo o relógio (câmera, resolução 0,5 µm)`);
+  await wait(0.3);
+  const reading = Math.round((dialValue() - zeroOffset + gauss() * dut.n / 1000) * 2000) / 2000;
+  const dev = (reading - nominal) * 1000;
+  list.push({ nominal, reading, dev });
+  S.lastRead = { nominal, reading, dev };
+  donePts++; ui('pBar').style.width = (donePts / totalPts * 100) + '%';
+  drawChart();
+}
+
+async function calibrate() {
+  const run = ++S.run;
+  newDut(); resetData();
+  const pts = []; for (let x = 0; x <= RANGE + 1e-9; x += STEP) pts.push(+x.toFixed(3));
+  totalPts = pts.length * 2 + FW_N; donePts = 0;
+  try {
+    setStatus('Aproximando a pinola até tocar o fuso do relógio');
+    await moveTo(-0.3, 5);
+    await moveTo(0, 0.6);
+    await wait(0.4);
+    setStatus('Zerando o relógio (giro da luneta) no início da faixa');
+    const z = dialValue();                     // zero do relógio na posição 0 da pinola
+    for (let k = 1; k <= 25; k++) { zeroOffset = z * k / 25; await wait(0.04); }
+    await wait(0.3);
+    for (const p of pts) await readPoint(p, data.up, 'Subida (A)');
+    setStatus('Fim da subida. Passando do último ponto para inverter o sentido');
+    await moveTo(RANGE + 0.3, 3); await wait(0.4);
+    for (const p of [...pts].reverse()) await readPoint(p, data.down, 'Descida (B)');
+    for (let i = 0; i < FW_N; i++) {
+      setStatus(`Repetibilidade ${i + 1}/${FW_N}: afastando`);
+      await moveTo(FW_POINT + 1, 6);
+      await readPoint(FW_POINT, data.rep, `Repetibilidade ${i + 1}/${FW_N}`);
+    }
+    setStatus('Recolhendo a pinola');
+    await moveTo(-4, 6);
+    if (run !== S.run) return;
+    setStatus('<b>Calibração concluída.</b> Certificado gerado.');
+    finish();
+  } catch (e) { if (e !== 'abort') throw e; }
+}
+
+function evaluate() {
+  const up = data.up.map(p => p.dev), dn = data.down.map(p => p.dev), all = up.concat(dn), rep = data.rep.map(p => p.dev);
+  const span = a => Math.max(...a) - Math.min(...a);
+  const fu = Math.max(...data.up.map(p => Math.abs(p.dev - data.down.find(q => q.nominal === p.nominal).dev)));
+  const r = { fe: span(up), fges: span(all), fu, fw: span(rep) };
+  r.ok = Object.keys(LIM).every(k => r[k] <= LIM[k]);
+  return r;
+}
+// Autoteste do cálculo: hysteresis/span com dados conhecidos
+(function selfTest() {
+  const save = { up: data.up, down: data.down, rep: data.rep };
+  data.up = [{ nominal: 0, dev: 0 }, { nominal: 1, dev: 4 }]; data.down = [{ nominal: 0, dev: -2 }, { nominal: 1, dev: 3 }]; data.rep = [{ dev: 1 }, { dev: 2.5 }];
+  const r = evaluate();
+  console.assert(r.fe === 4 && r.fges === 6 && r.fu === 2 && r.fw === 1.5 && r.ok, 'evaluate() falhou', r);
+  Object.assign(data, save);
+})();
+
+// ---------------------------------------------------------------- Gráfico
+const chart = ui('chart'), cg = chart.getContext('2d');
+function drawChart(target = cg, W = chart.width, H = chart.height, light = false) {
+  const g = target, L = 70, R = 20, T = 20, B = 50;
+  g.fillStyle = light ? '#fff' : '#0b1118'; g.fillRect(0, 0, W, H);
+  const all = [...data.up, ...data.down, ...data.rep].map(p => p.dev);
+  const lim = Math.max(10, Math.ceil((Math.max(0, ...all.map(Math.abs)) + 2) / 5) * 5);
+  const X = x => L + x / RANGE * (W - L - R), Y = y => T + (lim - y) / (2 * lim) * (H - T - B);
+  g.font = '20px Segoe UI, Arial'; g.lineWidth = 1;
+  for (let y = -lim; y <= lim; y += 5) {
+    g.strokeStyle = y === 0 ? (light ? '#888' : '#4b5d70') : (light ? '#e3e3e3' : '#1d2a38');
+    g.beginPath(); g.moveTo(L, Y(y)); g.lineTo(W - R, Y(y)); g.stroke();
+    g.fillStyle = light ? '#444' : '#93a4b6'; g.textAlign = 'right'; g.fillText(y + ' µm', L - 8, Y(y) + 7);
+  }
+  g.textAlign = 'center';
+  for (let x = 0; x <= RANGE; x++) {
+    g.strokeStyle = light ? '#e3e3e3' : '#1d2a38'; g.beginPath(); g.moveTo(X(x), T); g.lineTo(X(x), H - B); g.stroke();
+    g.fillText(x + '', X(x), H - B + 26);
+  }
+  g.fillText('posição nominal (mm)', (L + W - R) / 2, H - 6);
+  const line = (pts, col) => {
+    if (!pts.length) return;
+    g.strokeStyle = col; g.lineWidth = 3; g.beginPath();
+    pts.forEach((p, i) => i ? g.lineTo(X(p.nominal), Y(p.dev)) : g.moveTo(X(p.nominal), Y(p.dev))); g.stroke();
+    g.fillStyle = col; pts.forEach(p => { g.beginPath(); g.arc(X(p.nominal), Y(p.dev), 4.5, 0, 7); g.fill(); });
+  };
+  line(data.up, '#3aa0ff'); line(data.down, '#ff9f43');
+  g.fillStyle = '#c678dd'; data.rep.forEach((p, i) => { g.beginPath(); g.arc(X(p.nominal) + (i - 2) * 6, Y(p.dev), 4.5, 0, 7); g.fill(); });
+}
+
+// ---------------------------------------------------------------- Certificado
+function finish() {
+  const r = evaluate(), today = new Date().toLocaleDateString('pt-BR');
+  const img = document.createElement('canvas'); img.width = 1400; img.height = 600;
+  drawChart(img.getContext('2d'), 1400, 600, true);
+  const row = (k, name) => `<tr><td>${name}</td><td>${fmt(r[k], 1)}</td><td>${LIM[k]}</td><td style="color:${r[k] <= LIM[k] ? '#137a3a' : '#b01c1c'}"><b>${r[k] <= LIM[k] ? 'OK' : 'FORA'}</b></td></tr>`;
+  const pts = data.up.map((p, i) => { const d = data.down[data.down.length - 1 - i];
+    return `<tr><td>${fmt(p.nominal)}</td><td>${fmt(p.reading, 4)}</td><td>${fmt(p.dev, 1)}</td><td>${fmt(d.reading, 4)}</td><td>${fmt(d.dev, 1)}</td></tr>`; }).join('');
+  ui('certDoc').innerHTML = `
+    <div class="hd"><div><h2>Certificado de calibração (demonstração)</h2><div>Relógio comparador · faixa 0–10 mm · resolução 0,01 mm</div></div>
+    <div style="text-align:right">Data: ${today}<br>Equipamento: Optimar 100 (simulado)<br>Norma: DIN 878</div></div>
+    <div class="cols"><div>
+      <table><tr><th>Característica</th><th>Medido (µm)</th><th>Limite (µm)</th><th>Resultado</th></tr>
+      ${row('fe', 'f<sub>e</sub> · erro de indicação (subida)')}${row('fges', 'f<sub>ges</sub> · erro total (subida + descida)')}
+      ${row('fu', 'f<sub>u</sub> · histerese')}${row('fw', 'f<sub>w</sub> · repetibilidade (5× em 5 mm)')}</table>
+      <div class="verdict ${r.ok ? 'ap' : 'rp'}">${r.ok ? 'APROVADO' : 'REPROVADO'}</div>
+      <p class="note">Pontos a cada ${fmt(STEP, 2)} mm, aproximação de um lado só (80 % rápido + chegada lenta), zero no início da faixa. Limites DIN 878 para 10 mm / 0,01 mm conforme a tabela do Precimar (DIN.dll). Valores simulados: não é um certificado real.</p>
+    </div><div><img src="${img.toDataURL()}" alt="Curva de desvio"></div></div>
+    <table><tr><th>Nominal (mm)</th><th>Leitura A (mm)</th><th>Desvio A (µm)</th><th>Leitura B (mm)</th><th>Desvio B (µm)</th></tr>${pts}</table>
+    <div id="certBtns"><button id="bCsv">Baixar CSV</button><button onclick="print()">Imprimir</button><button id="bClose">Fechar</button></div>`;
+  ui('cert').style.display = 'flex';
+  ui('bClose').onclick = () => ui('cert').style.display = 'none';
+  ui('bCsv').onclick = () => {
+    const lines = ['nominal_mm;leitura_A_mm;desvio_A_um;leitura_B_mm;desvio_B_um',
+      ...data.up.map((p, i) => { const d = data.down[data.down.length - 1 - i]; return [p.nominal, p.reading, p.dev, d.reading, d.dev].map(v => fmt(v, 4)).join(';'); }),
+      '', 'caracteristica;medido_um;limite_um', ...Object.keys(LIM).map(k => `${k};${fmt(r[k], 2)};${LIM[k]}`)];
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' }));
+    a.download = 'calibracao_relogio_simulada.csv'; a.click();
+  };
+  ui('bStart').disabled = false; ui('bPause').disabled = true; S.paused = true;
+}
+
+// ---------------------------------------------------------------- Controles
+function resetData() { data.up = []; data.down = []; data.rep = []; S.nominal = null; S.lastRead = null; ui('pBar').style.width = '0'; drawChart(); }
+function reset() {
+  S.run++; waiters.forEach(w => w.rej('abort')); waiters = [];
+  Object.assign(S, { pos: -4, target: -4, paused: true }); zeroOffset = 0; resetData();
+  ui('bStart').disabled = false; ui('bPause').disabled = true; ui('bPause').textContent = '⏸ Pausar';
+  ui('cert').style.display = 'none'; setStatus('Pronto. Clique em “Iniciar calibração”.');
+}
+ui('bStart').onclick = () => { reset(); S.paused = false; ui('bStart').disabled = true; ui('bPause').disabled = false; calibrate(); };
+ui('bPause').onclick = () => { S.paused = !S.paused; ui('bPause').textContent = S.paused ? '▶ Continuar' : '⏸ Pausar'; };
+ui('bReset').onclick = reset;
+ui('rSpeed').oninput = e => { S.speed = +e.target.value; ui('tSpeed').textContent = S.speed + '×'; };
+const CAMS = { all: [[330, 300, 460], [0, 140, 0]], dial: [[40, 235, 130], [0, 222, 20]], tip: [[70, 125, 95], [0, 112, 20]] };
+let camAnim = null;
+document.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => {
+  const [p, t] = CAMS[b.dataset.cam];
+  camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: new THREE.Vector3(...p), t1: new THREE.Vector3(...t), k: 0 };
+});
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// ---------------------------------------------------------------- Laço de renderização
+const clock = new THREE.Clock();
+let lastFace = NaN, lastLcd = '';
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (!S.paused) stepSim(dt * S.speed);
+  const s = S.pos;
+  spindle.position.y = s;
+  plunger.position.y = TIP_REST + 37.9 + plungerTravel();
+  wheel.rotation.x = s * 2;
+  const v = dialValue();
+  if (v !== lastFace) { drawFace(v); lastFace = v; }
+  const t = (s >= 0 ? ' ' : '-') + Math.abs(s).toFixed(4);
+  if (t !== lastLcd) { drawLcd(t + ' mm'); lastLcd = t; }
+  ui('vPos').textContent = fmt(s, 4) + ' mm';
+  ui('vNom').textContent = S.nominal == null ? '—' : fmt(S.nominal) + ' mm';
+  ui('vLast').textContent = S.lastRead ? fmt(S.lastRead.nominal) + ' mm' : '—';
+  ui('vRead').textContent = S.lastRead ? fmt(S.lastRead.reading, 4) + ' mm' : '—';
+  ui('vDev').textContent = S.lastRead ? (S.lastRead.dev >= 0 ? '+' : '') + fmt(S.lastRead.dev, 1) + ' µm' : '—';
+  if (camAnim) {
+    camAnim.k = Math.min(1, camAnim.k + dt * 1.2); const e = camAnim.k * camAnim.k * (3 - 2 * camAnim.k);
+    camera.position.lerpVectors(camAnim.p0, camAnim.p1, e); controls.target.lerpVectors(camAnim.t0, camAnim.t1, e);
+    if (camAnim.k === 1) camAnim = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+newDut(); drawChart(); frame();
+window.__optimar = { S, data, evaluate };   // para testes automatizados
+</script>
+</body>
+</html>
